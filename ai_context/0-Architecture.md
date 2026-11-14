@@ -1,0 +1,146 @@
+# 0-Architecture: `python-lib-license-parser` (`licenseparser`)
+
+## 1. System Overview
+
+`python-lib-license-parser` (published under the package name `licenseparser`, version `1.3.dev0`) is a Python library for decoding and parsing ISO/IEC 7811 magnetic stripe card reads—specifically Australian driver's licenses captured via hardware magnetic stripe card readers (such as the CR1300 and MSR100).
+
+- **Repository URL:** `https://github.com/scattym/python-lib-license-parser`
+- **Target Workspace:** `/home/hermes/workspace/development_team/github.com/scattym/python-lib-license-parser`
+- **Baseline Commit:** `master` @ `8ce0e8b76f13625da8766399ae5e3f8bc2363d3f` ("Remove test vectors.")
+
+---
+
+## 2. Repository Structure & Module Responsibilities
+
+```text
+repo/
+├── ai_context/
+│   └── 0-Architecture.md   # Architectural baseline and system documentation
+├── license/                # Core Python package
+│   ├── __init__.py         # Package initializer (currently empty)
+│   └── cardreader.py       # Magnetic stripe framing, track splitting, and License parser
+├── scripts/
+│   └── send_card_data      # Auxiliary RFC2217 serial port test utility
+├── CHANGELOG               # Release history (1.0 -> 1.3.dev0)
+├── MANIFEST.in             # Source distribution manifest rules
+├── README.md               # Repository overview
+├── requirements.txt        # Unpinned dependency list (legacy boilerplate)
+├── setup.cfg               # zest.releaser configuration
+├── setup.py                # Legacy setuptools packaging definition
+├── test-requirements.txt   # Test dependency file (currently empty)
+└── unittest.cfg            # nose2 unittest & coverage configuration
+```
+
+### 2.1 `license/cardreader.py`
+The core domain module containing all framing detection, track parsing, and field extraction logic:
+
+- **Framing & Reader Detection Functions:**
+  - `check_full_read(data: bytes) -> bool`: Verifies whether the raw byte payload constitutes a complete magnetic stripe read by inspecting start and end framing bytes:
+    - Standard track framing: starts with `%` (`0x25`) and ends with `?` (`0x3F`).
+    - MSR100 framing: starts with `0x25` (`%`) and ends with `0x0A` (`\n`).
+    - CR1300 framing: starts with STX (`0x02`) and ends with ETX (`0x03`).
+  - `is_cr1300(data: bytes) -> bool`: Checks if `data[0] == 0x02` (STX).
+  - `is_msr1300` / `is_msr100(data: bytes) -> bool`: Checks if `data[0] == 0x25` and `data[-1] == 0x0A`.
+- **Entry-Point Helper:**
+  - `parse_card_reader_data(data: dict, line_delim='|') -> Optional[License]`: Accepts a payload dictionary containing a base64-encoded `"card_read"` string, base64-decodes it into raw bytes, instantiates `License(payload)`, and returns the `License` object (or `None` if decoding/parsing raises an exception).
+- **`License` Class:**
+  - Encapsulates parsed magnetic stripe tracks (`track_1`, `track_2`, `track_3`) and extracted fields (`self.fields`, stored internally as `bytes` with trailing whitespace stripped).
+  - `set_field(name, value)`: Stores non-empty `bytes` on a first-write-wins basis (`self.fields.get(name) is None`). When `"pan"` is set, automatically slices `pan_1` (`cleaned[0:6]`) and `id_number` (`cleaned[6:]`).
+  - `get_field(name) -> Optional[str]`: Decodes the stored `bytes` value to `str` (UTF-8) on retrieval, or returns `None` if absent.
+  - `get_fields() -> dict`: Returns the raw `self.fields` dictionary (`dict[str, bytes]`).
+  - `get_expiration_date() -> Optional[str]`: Converts a 4-character `YYMM` `expiration_date` field into `20YYMM` format, or `'999912'` when the raw value is `'9999'` / `b'9999'`.
+  - `parse_card_read(payload: bytes)`: Validates framing via `check_full_read`, strips outer reader framing (`payload[1:-1]` for CR1300, `payload[0:-1]` for MSR100), splits track segments on `b'?'`, and routes each track by its leading sentinel byte (`%` -> Track 1, `;` -> Track 2, `+` -> Track 3).
+  - `parse_track_1(payload: bytes)`: Parses `^`-delimited fields (`pan`/`track1_field0`, `name`/`track1_field1` when `b"M"` is present, `expiration_date_sc_disc`/`track1_field2`, `end`/`track1_field3`) with fallback to `parse_pan_unknown_license_unknown`.
+  - `parse_track_2(payload: bytes)`: Parses `=`-delimited fields (`pan`/`track2_field0`, `expiration_date` [first 4 bytes] + `date_of_birth` [remaining bytes] from `track2_field1`, and `track2_field2`).
+  - `parse_track_3(payload: bytes)`: Normalizes consecutive spaces (`re.sub(b' +', b' ', payload)`) and splits on `b' '`. Supports a `^`-delimited name fallback when `len(fields) != 6`, and extracts `track3_field_0` through `track3_field_5`, `license_type`, and `license_number`.
+  - `parse_pan_unknown_license_unknown(payload: bytes)`: Fallback parser for space-delimited Track 1 payloads without standard `^` delimiters; extracts `license_number` from the third token (`fields[2]`) when 4 tokens are present.
+
+### 2.2 `scripts/send_card_data`
+A standalone 19-line diagnostic script intended to connect to a remote RFC2217 serial port (`rfc2217://10.1.1.6:9990`) via `pyserial` (`serial.serial_for_url`). It is declared in `setup.py` under `scripts=['scripts/send_card_data']`.
+
+---
+
+## 3. Data Flow
+
+```text
+[Input Dictionary: {"card_read": "<base64-str>"}]  OR  [Raw str / bytes payload]
+                       │                                          │
+                       ▼                                          │
+          parse_card_reader_data(data)                            │
+          base64.b64decode(data["card_read"])                     │
+                       │                                          │
+                       └────────────────────┬─────────────────────┘
+                                            ▼
+                                   License(payload)
+                           (encodes str -> bytes if needed)
+                                            │
+                                            ▼
+                                 check_full_read(payload)
+                        (%...?, 0x25...0x0A, or 0x02...0x03)
+                                            │
+                       ┌────────────────────┴────────────────────┐
+                       │ True                                    │ False
+                       ▼                                         ▼
+           Strip Reader Framing:                        Log error & abort
+     - CR1300 (0x02..0x03) -> payload[1:-1]             (fields remain {})
+     - MSR100 (0x25..0x0A) -> payload[0:-1]
+     - Standard (%..?)     -> payload
+                       │
+                       ▼
+           Split on end-sentinel b'?'
+                       │
+       ┌───────────────┼───────────────┐
+       ▼               ▼               ▼
+   Track 1 (%)     Track 2 (;)     Track 3 (+)
+  parse_track_1   parse_track_2   parse_track_3
+       │               │               │
+       └───────────────┼───────────────┘
+                       ▼
+          self.set_field(name, value)
+     (first-write-wins into self.fields)
+     (derives pan_1 & id_number from pan)
+                       │
+                       ▼
+     Consumer Access via get_field() / get_expiration_date()
+```
+
+---
+
+## 4. Dependencies & Packaging
+
+- **Core Library (`license` package):**
+  - Uses **only Python Standard Library** modules (`logging`, `re`, `base64`, `traceback`, `pprint`).
+  - Zero third-party runtime dependencies (`install_requires=[]` in `setup.py`).
+- **Auxiliary Script (`scripts/send_card_data`):**
+  - Imports `serial` (`pyserial`), which is currently **undeclared** in `setup.py` and `requirements.txt`.
+- **Legacy / Unused Configuration Artifacts:**
+  - `requirements.txt` lists `requests`, `simplejson`, and `cachetools`, none of which are imported anywhere in the repository.
+  - `MANIFEST.in` references non-existent `geotool_api` and `tests` directories.
+  - `.gitignore` ignores `license_parser.egg-info` whereas `setup.py` defines `name='licenseparser'` (`licenseparser.egg-info`).
+
+---
+
+## 5. Current Baseline Constraints & Known Issues
+
+1. **No Automated Test Suite:**
+   - Embedded test vectors were removed prior to baseline (`8ce0e8b` and `e891ff4`), and no `tests/` directory exists (`python3 -m unittest discover` finds `0` tests).
+2. **Track 3 Field Indexing Bug (`license/cardreader.py:168-174`):**
+   - In `parse_track_3`:
+     ```python
+     if len(fields) >= 3:
+         license_number = fields[2]
+         self.set_field("track3_field_2", fields[2])
+         self.set_field("license_number", fields[3])
+     if len(fields) >= 4:
+         field_4 = fields[3]
+         self.set_field("track3_field_3", fields[2])
+     ```
+   - Accessing `fields[3]` inside `if len(fields) >= 3:` will raise an `IndexError` when `len(fields) == 3`. Additionally, `track3_field_3` is assigned `fields[2]` instead of `fields[3]`.
+3. **Unchecked Empty Input Indexing (`license/cardreader.py:12, 32, 38`):**
+   - `check_full_read(data)`, `is_cr1300(data)`, and `is_msr100(data)` index `data[0]` and `data[-1]` without checking `if not data:`, risking `IndexError` on empty byte strings.
+4. **Python 2 Exception Attribute & Unreachable Code (`scripts/send_card_data`):**
+   - `scripts/send_card_data` checks `if err.message == ...` on `ValueError` (removed in Python 3; raises `AttributeError`), lacks a shebang line, and contains unreachable `ser.write(data)` after an infinite `while True:` loop.
+5. **Custom Log Level (`13`):**
+   - `license/cardreader.py` logs verbose track diagnostics using numeric level `13` (`logger.log(13, ...)`), situated between `logging.DEBUG` (`10`) and `logging.INFO` (`20`).
+6. **Residual `__pycache__` Artifacts:**
+   - Bytecode cache files generated during baseline verification exist in the working tree unless cleaned or ignored (`*.pyc` is in `.gitignore`, `__pycache__/` is not explicitly listed).

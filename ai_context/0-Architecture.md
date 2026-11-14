@@ -21,6 +21,7 @@ repo/
 │   └── cardreader.py       # Magnetic stripe framing, track splitting, and License parser
 ├── scripts/
 │   └── send_card_data      # Auxiliary RFC2217 serial port test utility
+├── AGENTS.md               # AI agent engineering standards, directory layout, and project governance
 ├── CHANGELOG               # Release history (1.0 -> 1.3.dev0)
 ├── MANIFEST.in             # Source distribution manifest rules
 ├── README.md               # Repository overview
@@ -30,6 +31,10 @@ repo/
 ├── test-requirements.txt   # Test dependency file (currently empty)
 └── unittest.cfg            # nose2 unittest & coverage configuration
 ```
+
+### 2.0 `AGENTS.md` & `ai_context/0-Architecture.md` (Governance & Architectural Context)
+- **`AGENTS.md`**: Tracked at the repository root to define project-wide AI agent engineering guidelines, Python coding standards (PEP 8, type hinting, `pytest`, Python 3.11+ target), dependency management conventions (`pyproject.toml`, `zest.releaser`), and documentation rules under `ai_context/`.
+- **`ai_context/0-Architecture.md`**: Serves as the authoritative project-specific architecture reference tracked in version control. Per `AGENTS.md` Section 1, project-specific details in `ai_context/0-Architecture.md` take precedence over generic standards in `AGENTS.md`.
 
 ### 2.1 `license/cardreader.py`
 The core domain module containing all framing detection, track parsing, and field extraction logic:

@@ -7,13 +7,16 @@ def open_rs232(speed=115200):
         serial_port = serial.serial_for_url(device, int(speed), timeout=int(5))
     except ValueError as err:
         if err.message == "remote rejected value for option 'baud rate'":
-            serial_port = serial.serial_for_url(device, timeout=5)
+            serial_port = serial_for_url(device, timeout=5)
     return serial_port
 
-if __name__ == "__main__":
+def main():
     data = b64decode("")
     ser = open_rs232(9600)
     while True:
         print(ser.read())
     ser.write(data)
+
+if __name__ == "__main__":
+    main()
 

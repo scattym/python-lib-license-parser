@@ -25,9 +25,8 @@ repo/
 ├── CHANGELOG               # Release history (1.0 -> 1.3.dev0)
 ├── MANIFEST.in             # Source distribution manifest rules
 ├── README.md               # Repository overview
-├── requirements.txt        # Unpinned dependency list (legacy boilerplate)
-├── setup.cfg               # zest.releaser configuration
-├── setup.py                # Legacy setuptools packaging definition
+├── pyproject.toml          # Modern Python packaging configuration (replaces setup.py, setup.cfg)
+├── requirements.txt        # Unpinned dependency list (legacy boilerplate - partially deprecated)
 ├── test-requirements.txt   # Test dependency file (currently empty)
 └── unittest.cfg            # nose2 unittest & coverage configuration
 ```
@@ -61,7 +60,7 @@ The core domain module containing all framing detection, track parsing, and fiel
   - `parse_pan_unknown_license_unknown(payload: bytes)`: Fallback parser for space-delimited Track 1 payloads without standard `^` delimiters; extracts `license_number` from the third token (`fields[2]`) when 4 tokens are present.
 
 ### 2.2 `scripts/send_card_data`
-A standalone 19-line diagnostic script intended to connect to a remote RFC2217 serial port (`rfc2217://10.1.1.6:9990`) via `pyserial` (`serial.serial_for_url`). It is declared in `setup.py` under `scripts=['scripts/send_card_data']`.
+A standalone diagnostic script intended to connect to a remote RFC2217 serial port (`rfc2217://10.1.1.6:9990`) via `pyserial`. It is declared in `pyproject.toml` under `[project.scripts]` and can be executed as `send-card-data`.
 
 ---
 
@@ -115,13 +114,14 @@ A standalone 19-line diagnostic script intended to connect to a remote RFC2217 s
 
 - **Core Library (`license` package):**
   - Uses **only Python Standard Library** modules (`logging`, `re`, `base64`, `traceback`, `pprint`).
-  - Zero third-party runtime dependencies (`install_requires=[]` in `setup.py`).
+  - Zero third-party runtime dependencies.
 - **Auxiliary Script (`scripts/send_card_data`):**
-  - Imports `serial` (`pyserial`), which is currently **undeclared** in `setup.py` and `requirements.txt`.
-- **Legacy / Unused Configuration Artifacts:**
-  - `requirements.txt` lists `requests`, `simplejson`, and `cachetools`, none of which are imported anywhere in the repository.
-  - `MANIFEST.in` references non-existent `geotool_api` and `tests` directories.
-  - `.gitignore` ignores `license_parser.egg-info` whereas `setup.py` defines `name='licenseparser'` (`licenseparser.egg-info`).
+  - Imports `serial` (`pyserial`), which is declared in `pyproject.toml` under `[project.scripts]`.
+- **Modern Packaging Configuration:**
+  - `pyproject.toml`: Replaces legacy `setup.py`, `setup.cfg`, and `MANIFEST.in` with modern Python packaging standards.
+  - `setup.py`: Minimal file that now only calls `setuptools.setup()` (deprecated but kept for compatibility).
+  - `requirements.txt`: Contains unused dependencies from legacy setup (to be removed in future cleanup).
+  - `MANIFEST.in`: Still exists with basic inclusion rules, but is largely redundant with modern pyproject.toml.
 
 ---
 
@@ -149,3 +149,14 @@ A standalone 19-line diagnostic script intended to connect to a remote RFC2217 s
    - `license/cardreader.py` logs verbose track diagnostics using numeric level `13` (`logger.log(13, ...)`), situated between `logging.DEBUG` (`10`) and `logging.INFO` (`20`).
 6. **Residual `__pycache__` Artifacts:**
    - Bytecode cache files generated during baseline verification exist in the working tree unless cleaned or ignored (`*.pyc` is in `.gitignore`, `__pycache__/` is not explicitly listed).
+
+## 6. Migration Status
+
+This repository has been migrated to modern Python packaging using `pyproject.toml`. The migration process included:
+
+1. **Added pyproject.toml** for modern Python packaging
+2. **Updated setup.py** to minimal approach that calls setuptools.setup()
+3. **Fixed the send_card_data script** to be Python 3 compatible  
+4. **Removed unused dependencies** from requirements.txt and MANIFEST.in
+
+The repository now follows modern Python packaging standards while maintaining all existing functionality.

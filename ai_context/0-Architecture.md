@@ -18,7 +18,12 @@ repo/
 │   └── 0-Architecture.md   # Architectural baseline and system documentation
 ├── license/                # Core Python package
 │   ├── __init__.py         # Package initializer (currently empty)
-│   └── cardreader.py       # Magnetic stripe framing, track splitting, and License parser
+│   ├── cardreader.py       # Magnetic stripe framing, track splitting, and License parser (no serial I/O)
+│   ├── exceptions.py       # Custom exception hierarchy (LicenseParserError and serial subclasses)
+│   └── send_card_data.py   # Serial (RFC2217/RS232) reader with structured error propagation
+├── tests/
+│   ├── test_license_parser.py   # Parser tests
+│   └── test_send_card_data.py   # Serial error-handling tests (mocked pyserial)
 ├── scripts/
 │   └── send_card_data      # Auxiliary RFC2217 serial port test utility
 ├── AGENTS.md               # AI agent engineering standards, directory layout, and project governance
@@ -61,6 +66,22 @@ The core domain module containing all framing detection, track parsing, and fiel
 
 ### 2.2 `scripts/send_card_data`
 A standalone diagnostic script intended to connect to a remote RFC2217 serial port (`rfc2217://10.1.1.6:9990`) via `pyserial`. It is declared in `pyproject.toml` under `[project.scripts]` and can be executed as `send-card-data`.
+
+### 2.3 `license/exceptions.py` (Exception Hierarchy)
+- `LicenseParserError(Exception)`: base class for all domain errors raised by this library.
+- `SerialConnectionError(LicenseParserError)`: unable to open or configure the serial device.
+- `SerialReadError(LicenseParserError)`: failure while reading/writing on an already-open serial port.
+
+### 2.4 `license/send_card_data.py` (Serial I/O & Error Propagation)
+All serial I/O lives in this module; `license/cardreader.py` performs **no** serial I/O and is a pure parser of bytes already in memory.
+
+Error propagation flow:
+1. `open_rs232(speed, device) -> serial.Serial`: wraps `serial.serial_for_url`. `serial.SerialException`/`OSError` and non-baud-rate `ValueError` are re-raised as `SerialConnectionError` using `raise ... from err` (cause chain preserved). A `ValueError` containing "remote rejected value for option 'baud rate'" triggers one retry without a baud rate; a failure on that retry is also a `SerialConnectionError`.
+2. `main() -> int`: the read loop catches `serial.SerialException` and raises `SerialReadError ... from err`. `KeyboardInterrupt` exits the loop cleanly (return `0`).
+3. `ser.close()` runs in a `finally` block; a close failure (`SerialException`) is logged as a warning and never masks the primary error.
+4. The `__main__` guard catches `LicenseParserError`, logs it, and calls `sys.exit(1)`.
+
+Logging policy: error logs contain only the device identifier and the underlying exception text; raw card/payload bytes (PII) are never logged by this module. Exception messages are generic (e.g. "Unable to open serial device <device>").
 
 ---
 
@@ -127,8 +148,8 @@ A standalone diagnostic script intended to connect to a remote RFC2217 serial po
 
 ## 5. Current Baseline Constraints & Known Issues
 
-1. **No Automated Test Suite:**
-   - Embedded test vectors were removed prior to baseline (`8ce0e8b` and `e891ff4`), and no `tests/` directory exists (`python3 -m unittest discover` finds `0` tests).
+1. **Limited Test Suite:**
+   - A `tests/` directory now exists (`test_license_parser.py`, `test_send_card_data.py`; 10 pytest tests). Parser coverage remains minimal; embedded test vectors were removed at baseline (`8ce0e8b`, `e891ff4`).
 2. **Track 3 Field Indexing Bug (`license/cardreader.py:168-174`):**
    - In `parse_track_3`:
      ```python
